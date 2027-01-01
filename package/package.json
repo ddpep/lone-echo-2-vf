@@ -1,0 +1,17 @@
+{
+ "name": "Lone Echo II - doublage francais",
+ "version": "52",
+ "stage_build": "rad16 win10",
+ "stages": {
+  "ff715342fa4b2d8f": {
+   "sha256_pristine": {
+    "manifest": "786c3d475ed363c09691d2cb61fd6e5fa86b4bf6ccd08bdb98bd4fb348015c9f",
+    "package": "2751ace5dc9f5e1f0f8ae110b6e4e5118687353168d56f4bb36b0acc8f456d20"
+   },
+   "sha256_out": {
+    "manifest": "aca081b15cfcef9448ad783b920f5a2f5ae94d86b56c3cb6587f067b8a0fd647",
+    "package": "75e146b7c18b3ab3cf2ed611d5d240dc9ded1072bd62985606495b2a87b0af1c"
+   }
+  }
+ }
+}

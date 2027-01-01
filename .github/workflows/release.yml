@@ -1,0 +1,122 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (v52)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the tag
+        run: |
+          tag="${{ github.event.inputs.tag }}"
+          [ -z "$tag" ] && tag="${{ github.ref_name }}"
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "invalid tag '$tag' (expected vN)" >&2; exit 1 ;;
+          esac
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+
+      - name: Build the installer
+        run: |
+          dotnet build installer/Le2Fr.App/Le2Fr.App.csproj -c Release -o out
+
+      - name: Assemble the package
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, shutil, zipfile
+
+          version = os.environ["VERSION"]
+          name = f"LE2-VF-pkg-{version}"
+          meta = json.load(open("package/package.json", encoding="utf-8"))
+          assert str(meta["version"]) == version, (meta["version"], version)
+
+          stage = next(iter(meta["stages"]))
+          out = os.path.join("build", name)
+          os.makedirs(os.path.join(out, "manifests"), exist_ok=True)
+          os.makedirs(os.path.join(out, "packages"), exist_ok=True)
+          shutil.copy2("package/package.json", os.path.join(out, "package.json"))
+          shutil.copy2(f"package/manifests/{stage}", os.path.join(out, "manifests", stage))
+
+          target = os.path.join(out, "packages", stage + "_0")
+          parts = sorted(f for f in os.listdir("package/packages") if f.startswith(stage + "_0.part"))
+          assert parts, "no package parts"
+          with open(target, "wb") as w:
+              for p in parts:
+                  with open(os.path.join("package/packages", p), "rb") as r:
+                      shutil.copyfileobj(r, w, 8 << 20)
+
+          def sha(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for b in iter(lambda: f.read(8 << 20), b""):
+                      h.update(b)
+              return h.hexdigest()
+
+          want = meta["stages"][stage]["sha256_out"]["package"]
+          got = sha(target)
+          assert got == want, f"package hash mismatch: {got} != {want}"
+          print("package sha256 ok:", got)
+
+          for extra in ("README.md", "LICENSE"):
+              shutil.copy2(extra, os.path.join(out, extra))
+          shutil.copytree("source", os.path.join(out, "source"))
+
+          shutil.copy2("out/LE2-VF-Installer.exe", os.path.join(out, "LE2-VF-Installer.exe"))
+          pkgroot = os.path.join("build", name)
+          os.makedirs("dist", exist_ok=True)
+          zpath = os.path.join("dist", "LE2-VF-%s.zip" % version)
+          n = 0
+          with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:
+              for root, _, files in os.walk(pkgroot):
+                  for f in sorted(files):
+                      p = os.path.join(root, f)
+                      z.write(p, os.path.relpath(p, "build"))
+                      n += 1
+          with zipfile.ZipFile(zpath) as z:
+              assert z.testzip() is None, "zip testzip failed"
+          print(f"zip: {n} entries, {os.path.getsize(zpath)/1e6:.1f} MB")
+          PY
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LE2-VF-${{ env.VERSION }}.zip
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          prerelease: ${{ contains(env.TAG, '-') }}
+          body: |
+            Doublage français de **Lone Echo II** : textes, voix et interface.
+
+            **WIP** — le lipsync reste calé sur l'anglais dans la plupart des scènes.
+
+            **Installation**
+            1. Télécharge `LE2-VF-${{ env.VERSION }}.zip` et décompresse-le.
+            2. Ferme le jeu, lance `LE2-VF-Installer.exe`, clique sur **Installer**.
+
+            `Restaurer l'original` remet le jeu dans son état d'avant le doublage.
+          fail_on_unmatched_files: true
